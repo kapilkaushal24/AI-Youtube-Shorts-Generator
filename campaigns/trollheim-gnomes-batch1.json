@@ -1,0 +1,60 @@
+[
+ {
+  "name": "01_stared_then_violence",
+  "source": "footage/Copy of B-roll_9 min(2).mp4",
+  "segs": [
+   "51.5-64.0"
+  ],
+  "fit": "crop",
+  "crop_x": 0.43,
+  "hook": "POV: he stared at me for 5 seconds and then chose violence"
+ },
+ {
+  "name": "02_found_the_game",
+  "source": "footage/Copy of B-roll_9 min(2).mp4",
+  "segs": [
+   "1.6-9.8"
+  ],
+  "fit": "crop",
+  "crop_x": 0.41,
+  "hook": "POV: you just found the game where you're a tiny gnome and the trolls are huge"
+ },
+ {
+  "name": "03_dream_life",
+  "source": "footage/TrollheimGnomes_TreehouseTimelapse 3v3.mp4",
+  "fit": "blur",
+  "gamma": 1.2,
+  "segs": [
+   "2.5-8.5",
+   "16-20.5",
+   {
+    "src": "footage/B-roll_3 min.mp4",
+    "t": "142.0-146.0",
+    "fit": "zoom",
+    "crop_x": 0.5,
+    "precrop": "1920:892:0:0"
+   },
+   "26-30.5"
+  ],
+  "hook": "POV: you disappear and build the life you've always dreamed of"
+ },
+ {
+  "name": "04_in_this_game",
+  "source": "footage/B-roll_3 min.mp4",
+  "segs": [
+   {
+    "t": "85.7-91.2",
+    "fit": "zoom",
+    "crop_x": 0.75,
+    "precrop": "1920:892:0:0"
+   },
+   {
+    "src": "footage/Copy of B-roll_9 min(2).mp4",
+    "t": "4.5-9.8",
+    "fit": "crop",
+    "crop_x": 0.41
+   }
+  ],
+  "hook": "In this game, you're a tiny gnome trying to escape from trolls."
+ }
+]
