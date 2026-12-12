@@ -9,3 +9,9 @@
   Co-op tags (#coopgame #coopgames #coop) only when the clip shows co-op.
 
 Video types: 1 The Chase (best), 2 Found The Game, 3 One Cool Thing, 4 Dream Life, 5 "In this game...", 7 Day 1.
+
+## Batch 1 (Dec 12 2026)
+`trollheim-gnomes-batch1.json` is the recipe for the first 4 clips (put the B-roll files in `footage/`):
+`python tools/campaign_clipper.py batch campaigns/trollheim-gnomes-batch1.json`
+Notes: `B-roll_3 min.mp4` has a white bar at the bottom (y >= 892), so its segments use `"precrop": "1920:892:0:0"`.
+That file is soft, so prefer `zoom` over `crop` for it.

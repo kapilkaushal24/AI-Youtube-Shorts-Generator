@@ -17,7 +17,9 @@ clip    Cut one or more segments, reframe to 1080x1920 and render two files:
                 --seg 12.0-17.5 --seg 40-44 \\
                 --hook "POV: you just found the game" --name found_the_game
 batch   Run many clips from a JSON recipe (list of objects with the same
-        keys as the clip flags: source, segs, hook, name, fit, crop_x, ...).
+        keys as the clip flags: source, segs, hook, name, fit, crop_x, gamma, ...).
+        A seg can also be {"src": path, "t": "a-b", "fit": ..., "crop_x": ...}
+        to build a montage from several files.
             python tools/campaign_clipper.py batch recipe.json --out output/
 
 Reframing modes (--fit)
@@ -80,7 +82,8 @@ def parse_seg(s):
     return start, end
 
 
-def reframe_filter(fit, crop_x):
+def reframe_filter(fit, crop_x, tag=""):
+    """Filter chain (one input, one output) that turns a 16:9 shot into 1080x1920."""
     if fit == "crop":
         # Scale so height fills 1920, then crop a 1080-wide window.
         return (
@@ -92,10 +95,10 @@ def reframe_filter(fit, crop_x):
     if fit == "zoom":
         fg += f",crop={W}:ih:'(iw-{W})*{crop_x}':0"
     return (
-        "split=2[bgsrc][fgsrc];"
-        f"[bgsrc]scale=-2:{H},crop={W}:{H},boxblur=28:2,eq=brightness=-0.08[bg];"
-        f"[fgsrc]{fg}[fg];"
-        "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+        f"split=2[bgsrc{tag}][fgsrc{tag}];"
+        f"[bgsrc{tag}]scale=-2:{H},crop={W}:{H},boxblur=28:2,eq=brightness=-0.08[bg{tag}];"
+        f"[fgsrc{tag}]{fg}[fg{tag}];"
+        f"[bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2,setsar=1"
     )
 
 
@@ -126,41 +129,64 @@ def text_filters(hook, font, size, y_frac, wrap):
     return ",".join(filters), tmpdir
 
 
+def _norm_seg(seg, source, fit, crop_x):
+    """A segment is 'a-b' (uses the clip's source/fit) or a dict
+    {"src": path, "t": "a-b", "fit": ..., "crop_x": ..., "precrop": "w:h:x:y"} for
+    multi-source montages. precrop trims baked-in bars/watermarks before reframing."""
+    if isinstance(seg, dict):
+        s, e = parse_seg(seg["t"])
+        return {"src": seg.get("src", source), "s": s, "e": e,
+                "fit": seg.get("fit", fit), "crop_x": seg.get("crop_x", crop_x),
+                "precrop": seg.get("precrop")}
+    s, e = parse_seg(seg)
+    return {"src": source, "s": s, "e": e, "fit": fit, "crop_x": crop_x, "precrop": None}
+
+
 def build_clip(source, segs, name, out_dir, hook=None, fit="blur", crop_x=0.5,
                keep_audio=True, font=DEFAULT_FONT, size=64, text_y=0.27, wrap=24,
-               speed=1.0):
-    info = probe(source)
-    segs = [parse_seg(s) for s in segs]
-    total = sum(e - s for s, e in segs) / speed
+               speed=1.0, gamma=1.0):
+    segs = [_norm_seg(x, source, fit, crop_x) for x in segs]
+    inputs = []
+    for sg in segs:
+        if sg["src"] not in inputs:
+            inputs.append(sg["src"])
+    infos = {src: probe(src) for src in inputs}
+    total = sum(sg["e"] - sg["s"] for sg in segs) / speed
     if not (MIN_LEN <= total <= MAX_LEN):
         raise SystemExit(f"[{name}] total length {total:.1f}s is outside {MIN_LEN:.0f}-{MAX_LEN:.0f}s")
-    for s, e in segs:
-        if e > info["duration"] + 0.05:
-            raise SystemExit(f"[{name}] segment {s}-{e} runs past end of source ({info['duration']:.1f}s)")
+    for sg in segs:
+        if sg["e"] > infos[sg["src"]]["duration"] + 0.05:
+            raise SystemExit(f"[{name}] segment {sg['s']}-{sg['e']} runs past end of {sg['src']}")
     os.makedirs(out_dir, exist_ok=True)
-    audio = keep_audio and info["has_audio"]
+    audio = keep_audio and all(infos[src]["has_audio"] for src in inputs)
 
     parts = []
-    for i, (s, e) in enumerate(segs):
-        v = f"[0:v]trim={s}:{e},setpts=(PTS-STARTPTS)/{speed},fps={FPS}[v{i}]"
-        parts.append(v)
+    grade = f",eq=gamma={gamma}" if gamma != 1.0 else ""
+    for i, sg in enumerate(segs):
+        k = inputs.index(sg["src"])
+        parts.append(
+            f"[{k}:v]trim={sg['s']}:{sg['e']},setpts=(PTS-STARTPTS)/{speed},fps={FPS}{grade},"
+            + (f"crop={sg['precrop']}," if sg.get("precrop") else "") +
+            f"{reframe_filter(sg['fit'], sg['crop_x'], tag=str(i))}[v{i}]"
+        )
         if audio:
             atempo = f",atempo={speed}" if speed != 1.0 else ""
-            parts.append(f"[0:a]atrim={s}:{e},asetpts=PTS-STARTPTS{atempo}[a{i}]")
+            parts.append(f"[{k}:a]atrim={sg['s']}:{sg['e']},asetpts=PTS-STARTPTS,"
+                         f"aformat=sample_rates=48000:channel_layouts=stereo{atempo}[a{i}]")
     n = len(segs)
     if audio:
-        parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
+        parts.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[vert][ca]")
     else:
-        parts.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[cv]")
-    parts.append(f"[cv]{reframe_filter(fit, crop_x)}[vert]")
+        parts.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vert]")
     base_graph = ";".join(parts)
+    in_args = [a for src in inputs for a in ("-i", src)]
 
     enc = ["-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
            "-r", str(FPS), "-movflags", "+faststart"]
     aenc = ["-map", "[ca]", "-c:a", "aac", "-b:a", "160k"] if audio else ["-an"]
 
     clean = os.path.join(out_dir, f"{name}_clean.mp4")
-    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", source,
+    _run(["ffmpeg", "-y", "-loglevel", "error", *in_args,
           "-filter_complex", base_graph, "-map", "[vert]", *aenc, *enc, clean])
     outputs = {"clean": clean, "seconds": round(total, 2)}
 
@@ -237,6 +263,7 @@ def main(argv=None):
     cp.add_argument("--text-y", type=float, default=0.27, help="vertical centre of the hook, 0..1")
     cp.add_argument("--wrap", type=int, default=24, help="max characters per line")
     cp.add_argument("--speed", type=float, default=1.0)
+    cp.add_argument("--gamma", type=float, default=1.0, help=">1 brightens dark footage (e.g. 1.15)")
 
     bp = sub.add_parser("batch")
     bp.add_argument("recipe")
@@ -247,7 +274,7 @@ def main(argv=None):
         scan(a.source, a.out, a.every, threshold=a.threshold)
     elif a.cmd == "clip":
         build_clip(a.source, a.seg, a.name, a.out, a.hook, a.fit, a.crop_x, not a.mute,
-                   a.font, a.size, a.text_y, a.wrap, a.speed)
+                   a.font, a.size, a.text_y, a.wrap, a.speed, a.gamma)
     else:
         with open(a.recipe) as fh:
             recipe = json.load(fh)
@@ -255,7 +282,7 @@ def main(argv=None):
             build_clip(r["source"], r["segs"], r["name"], r.get("out", a.out), r.get("hook"),
                        r.get("fit", "blur"), r.get("crop_x", 0.5), not r.get("mute", False),
                        r.get("font", DEFAULT_FONT), r.get("size", 64), r.get("text_y", 0.27),
-                       r.get("wrap", 24), r.get("speed", 1.0))
+                       r.get("wrap", 24), r.get("speed", 1.0), r.get("gamma", 1.0))
 
 
 if __name__ == "__main__":
